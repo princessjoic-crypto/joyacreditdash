@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daily dashboard</title>
+<meta name="claude:search" content="A dashboard maker. Upload an Excel or CSV spreadsheet and see totals, a trend line, a category breakdown and the rows. Also a daily report or spreadsheet visualizer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap">
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--ink:#132a3e;--mut:#5b7083;--line:#d5dee6;--acc:#0b7a75;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1c28;--card:#172938;--ink:#e6eef4;--mut:#97acbd;--line:#2b4254;--acc:#4cc3bb}}
+:root[data-theme=dark]{--bg:#0f1c28;--card:#172938;--ink:#e6eef4;--mut:#97acbd;--line:#2b4254;--acc:#4cc3bb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Public Sans",system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:24px 16px}
+h1{font-size:28px;font-weight:800;margin:0}h2{font-size:16px;margin:0 0 12px}
+p{color:var(--mut);margin:4px 0 16px}
+#drop[hidden]{display:none}#drop{display:block;border:2px dashed var(--acc);border-radius:8px;padding:20px;text-align:center;cursor:pointer;background:var(--card)}
+#drop:focus-within{outline:3px solid var(--acc)}
+#file{opacity:0;position:absolute;width:1px}
+select{font:inherit;padding:6px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px;overflow-x:auto}
+#kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+#kpis .box{margin:0}#kpis b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+.r{display:grid;grid-template-columns:minmax(80px,30%) 1fr auto;gap:10px;align-items:center;margin:6px 0;overflow-wrap:anywhere}
+.r i{display:block;height:14px;background:var(--acc);border-radius:3px}
+svg{width:100%;height:180px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+</style></head><body>
+<main>
+<h1>Daily dashboard</h1>
+<p id="status">Loading…</p>
+<div id="out" hidden>
+<div class="bar">
+<label>Sheet <select id="sheet"></select></label>
+<label>Number <select id="num"></select></label>
+<label>Group by <select id="cat"></select></label>
+</div>
+<div id="kpis"></div>
+<div class="box" id="trendBox"><h2>Trend by date</h2><div id="trend"></div></div>
+<div class="box"><h2>Breakdown (top 10)</h2><div id="bars"></div></div>
+<div class="box"><h2>Rows (first 50)</h2><table id="table"></table></div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let data,cols,nums,dates;
+const el=(t,text,parent)=>{const e=document.createElement(t);e.textContent=text;parent.appendChild(e);return e};
+const fmt=n=>n.toLocaleString(undefined,{maximumFractionDigits:2});
+const toNum=v=>{if(typeof v==='number')return v;const s=String(v).replace(/[,₱$€£%\s]/g,'');return s&&isFinite(s)?+s:NaN};
+const show=v=>v instanceof Date?v.toLocaleDateString():String(v);
+function options(s,list){s.textContent='';list.forEach(c=>el('option',c,s))}
+
+function start(){
+  $('status').textContent=`${data.name}, updated ${data.when}.`;
+  $('out').hidden=false;
+  options($('sheet'),Object.keys(data.sheets));
+  pickSheet();
+}
+function pickSheet(){
+  const rows=data.sheets[$('sheet').value];
+  cols=[...new Set(rows.flatMap(Object.keys))];
+  const most=(c,test)=>{const v=rows.map(r=>r[c]).filter(x=>x!==''&&x!=null);return v.length&&v.filter(test).length/v.length>.8};
+  const isDate=v=>v instanceof Date||/^\d{4}-\d\d-\d\d/.test(v);
+  dates=cols.filter(c=>most(c,isDate));
+  nums=cols.filter(c=>!dates.includes(c)&&most(c,v=>!isNaN(toNum(v))));
+  const cats=cols.filter(c=>!nums.includes(c)&&!dates.includes(c));
+  options($('num'),nums.length?nums:['(row count)']);
+  options($('cat'),cats.length?cats:cols);
+  draw();
+}
+function draw(){
+  const rows=data.sheets[$('sheet').value],n=$('num').value,c=$('cat').value;
+  const val=r=>nums.length?(toNum(r[n])||0):1;
+  const vals=rows.map(val),total=vals.reduce((a,b)=>a+b,0);
+  $('kpis').textContent='';
+  const k=[['Rows',rows.length]];
+  if(nums.length&&rows.length)k.push(['Total '+n,total],['Average',total/rows.length],['Highest',vals.reduce((a,b)=>Math.max(a,b),-Infinity)]);
+  k.forEach(([l,v])=>{const d=el('div','',$('kpis'));d.className='box';el('span',l,d);el('b',fmt(v),d)});
+
+  const sum=key=>{const m=new Map;rows.forEach(r=>{const x=key(r);if(x!=='')m.set(x,(m.get(x)||0)+val(r))});return[...m]};
+  const top=sum(r=>show(r[c]??'')).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  const max=Math.max(...top.map(x=>Math.abs(x[1])),1);
+  $('bars').textContent='';
+  top.forEach(([l,v])=>{const d=el('div','',$('bars'));d.className='r';el('span',l,d);const t=el('span','',d);el('i','',t).style.width=Math.abs(v)/max*100+'%';el('span',fmt(v),d)});
+
+  const day=v=>{const d=new Date(v instanceof Date?v.getTime()+432e5:v);return isNaN(d)?'':d.toISOString().slice(0,10)};
+  const t=dates.length?sum(r=>r[dates[0]]?day(r[dates[0]]):'').sort():[];
+  $('trendBox').hidden=t.length<2;
+  if(t.length>1){
+    const y=t.map(x=>x[1]),lo=Math.min(0,...y),span=Math.max(...y)-lo||1;
+    const pts=y.map((v,i)=>`${i/(y.length-1)*600},${170-(v-lo)/span*160}`).join(' ');
+    $('trend').innerHTML=`<svg viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Trend line"><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`;
+    el('p',`${t[0][0]} to ${t.at(-1)[0]}, latest ${fmt(y.at(-1))}`,$('trend'));
+  }
+  $('table').textContent='';
+  const h=el('tr','',$('table'));cols.forEach(x=>el('th',x,h));
+  rows.slice(0,50).forEach(r=>{const tr=el('tr','',$('table'));cols.forEach(x=>el('td',show(r[x]??''),tr))});
+}
+$('sheet').onchange=pickSheet;$('num').onchange=$('cat').onchange=draw;
+(async()=>{
+  try{
+    const res=await fetch('data.xlsx',{cache:'no-store'});
+    if(!res.ok)throw 0;
+    const wb=XLSX.read(await res.arrayBuffer(),{cellDates:true});
+    const sheets={};
+    wb.SheetNames.forEach(n=>sheets[n]=XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:''}));
+    const m=res.headers.get('last-modified');
+    data={name:'data.xlsx',when:m?new Date(m).toLocaleString():'recently',sheets};
+    start();
+  }catch(e){$('status').textContent='No readable data.xlsx found. Upload it to the same folder as this page.'}
+})();
+</script>
+</body></html>
